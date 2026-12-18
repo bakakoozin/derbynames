@@ -6,6 +6,7 @@ import { Meta, MetaProvider, Title } from '@solidjs/meta'
 import { AnnouncementModal } from '~/components/announcement-modal';
 import { Logo } from '~/components/logo';
 import { Menu } from '~/components/menu';
+import { ConfirmationProvider } from './ui/confirmation';
 import { ToastContainer } from './ui/Toast';
 
 
@@ -34,21 +35,23 @@ export default function App() {
           <ToastContainer />
           <AnnouncementModal />
 
-          <div class='bg-dn-100 text-600 w-full h-[100dvh] grid grid-rows-[auto_1fr]'>
-            <header class="flex py-2 pr-2 pl-12 md:pl-2  place-items-center place-content-between ">
-              <A href="/">
-                <Logo />
-              </A>
-            </header>
-            <main class="md:grid md:grid-cols-[minmax(200px,15vw)_1fr]">
-              <Menu />
-              <div class="relative h-full w-full">
-                <div class="absolute inset-0 overflow-y-auto z-10">
-                  <Suspense>{props.children}</Suspense>
+          <ConfirmationProvider>
+            <div class='bg-dn-100 text-600 w-full h-[100dvh] grid grid-rows-[auto_minmax(0,1fr)]'>
+              <header class="flex py-2 pr-2 pl-12 md:pl-2  place-items-center place-content-between ">
+                <A href="/">
+                  <Logo />
+                </A>
+              </header>
+              <main class="md:grid md:grid-cols-[minmax(200px,15vw)_1fr] md:grid-rows-[minmax(0,1fr)]">
+                <Menu />
+                <div class="relative h-full w-full">
+                  <div class="absolute inset-0 overflow-y-auto z-10">
+                    <Suspense>{props.children}</Suspense>
+                  </div>
                 </div>
-              </div>
-            </main>
-          </div>
+              </main>
+            </div>
+          </ConfirmationProvider>
         </>
       )}
     >

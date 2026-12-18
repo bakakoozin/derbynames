@@ -26,8 +26,8 @@ const sections: Section[] = [
         title: "Contact",
         content: "Formulaire de contact et email disponible ci-dessous",
         link: {
-          href: "https://linktr.ee/bakadev",
-          label: "Lien vers le formulaire de contact",
+          href: "/contact",
+          label: "Ouvrir le formulaire de contact",
         },
       },
     ],
@@ -72,12 +72,25 @@ const sections: Section[] = [
     content: [
       {
         title: "Cookies",
-        content: "Aucun",
+        content: "Un cookie de session est utilisé pour les comptes. Lineup conserve sur l’appareil les compositions, les fiches préparées pour le hors-ligne et le match en cours. La déconnexion retire cette copie locale.",
       },
       {
         title: "Adresse E-mail",
         content:
-          "Collectée uniquement pour vérifier qu'il s'agit bien d'un humain et pour permettre la modification du derbyname",
+          "Utilisée pour confirmer un derby name, permettre sa modification, sécuriser la connexion au compte et traiter les demandes de contact. Brevo achemine les messages transactionnels.",
+      },
+      {
+        title: "Compte et Lineup",
+        content: "Le compte est facultatif pour publier un derby name. Le poste préféré peut être partagé dans Lineup au choix du titulaire du compte. Les joueurs mémorisés, leurs affinités et les préparations sont privés et synchronisés avec le compte Lineup. Le match en cours reste sur l’appareil. Après la fin du match, le bilan synchronise les totaux d’équipe ainsi que les fautes, le nombre de jams et les postes joués par personne pour calculer les statistiques privées du compte.",
+      },
+      {
+        title: "Durées",
+        content: "Les liens de connexion expirent après 20 minutes, les sessions après 30 jours et les liens de téléchargement des demandes d’accès après 24 heures. Les fiches, comptes, compositions et dossiers de contact sont conservés jusqu’à leur suppression ou à l’effacement des données concernées.",
+      },
+      {
+        title: "Exercer vos droits",
+        content: "Vous pouvez demander l’accès à vos données, leur rectification ou leur effacement via le formulaire. Nous pouvons vérifier votre adresse avant de traiter la demande. Vous pouvez également adresser une réclamation à la CNIL.",
+        link: { href: "/contact", label: "Contacter Derby Names au sujet de mes données" },
       },
     ],
   },
@@ -134,7 +147,7 @@ export default function Legal() {
     <div class="grid h-full grid-rows-[auto_1fr] items-center">
       <div class="w-full flex flex-wrap justify-between items-center gap-2 p-3">
         <h1 class="text-dn-600 h-full flex items-center gap-1 m-0">
-          <span class="font-bold">Mentions légales</span>
+          <span class="font-bold">Mentions légales et conditions d’utilisation</span>
         </h1>
       </div>
 

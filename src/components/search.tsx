@@ -1,16 +1,13 @@
 import { createSignal } from "solid-js";
-import { useDebounce } from "~/hooks/debounce.hook";
 
 export const [searchValue, setSearchValue] = createSignal("");
 
-export function Search() {
-  // Debounce de 300ms pour la valeur de recherche
-  const debouncedSearch = useDebounce(searchValue, 300);
+export function Search(props: { value?: string; onChange?: (value: string) => void } = {}) {
 
   function handleChange(e: Event) {
     const target = e.target as HTMLInputElement;
     const newValue = target.value;
-    setSearchValue(newValue);
+    (props.onChange ?? setSearchValue)(newValue);
   }
 
   return (
@@ -23,7 +20,7 @@ export function Search() {
         name="derby-name-search"
         placeholder="Filtrer la liste…"
         autofocus
-        value={searchValue()}
+        value={props.value ?? searchValue()}
         onInput={handleChange}
       />
     </label>

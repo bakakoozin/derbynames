@@ -24,6 +24,7 @@ const makeResult = (rows: unknown[]): any => {
 
 const buildFakeDb = (): any => {
   const fake: any = {
+    transaction: (callback: (db: unknown) => unknown) => callback(fake),
     select: () => fake,
     from: () => {
       const t: any = {

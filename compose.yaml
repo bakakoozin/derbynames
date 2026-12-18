@@ -1,0 +1,70 @@
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: derbynames
+      MYSQL_USER: derbydev
+      MYSQL_PASSWORD: derbydev
+      MYSQL_ROOT_PASSWORD: dev-root
+    volumes:
+      - mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysql", "-h", "127.0.0.1", "-uderbydev", "-pderbydev", "derbynames", "-e", "SELECT 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  mail:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:8025:8025"
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    depends_on:
+      db:
+        condition: service_healthy
+      mail:
+        condition: service_started
+    environment:
+      DATABASE_URL: mysql://derbydev:derbydev@db:3306/derbynames
+      FRONTEND_URL: http://localhost:3000
+      EMAIL_FROM: dev@derbynames.test
+      EMAIL_API_URL: ""
+      EMAIL_API_KEY: ""
+      DISCORD_CONTACT_WEBHOOK: ""
+      VITE_API_DERBY: ""
+      FEATURE_PREMIUM_BADGES: "0"
+      FEATURE_PREMIUM_CLUB_MANAGER: "0"
+      CI: "true"
+      DERBY_DEV_HMR_PORT: "24678"
+      MAILPIT_URL: http://mail:8025
+      ADMIN_EMAILS: admin@derbynames.test
+      PRIVACY_KEY: local-derbynames-compose-only-not-a-production-key
+      BACKUP_DIR: /var/lib/derbynames
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:24678:24678"
+    volumes:
+      - .:/app
+      - dependencies:/app/node_modules
+      - backups:/var/lib/derbynames
+    command:
+      - sh
+      - -ec
+      - |
+        if ! sha256sum --status -c node_modules/.derbynames-deps.sha256; then
+          pnpm install --frozen-lockfile
+          sha256sum package.json pnpm-lock.yaml pnpm-workspace.yaml > node_modules/.derbynames-deps.sha256
+        fi
+        pnpm db:push
+        exec pnpm dev --host --port 3000
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/account').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+volumes:
+  mysql:
+  dependencies:
+  backups:

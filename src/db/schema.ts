@@ -1,13 +1,16 @@
 import {
   boolean,
   int,
+  index,
+  json,
+  mediumtext,
   mysqlTable,
   primaryKey,
   text,
   timestamp,
   varchar,
 } from 'drizzle-orm/mysql-core';
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 
 // ⚠️ Inline (et non import depuis ~/utils/constants) :
 // Drizzle Kit charge ce fichier via esbuild-register, qui ne résout pas
@@ -35,6 +38,7 @@ export const clubsTable = mysqlTable('clubs', {
 
 // Table principale des derbynames
 export const derbynamesTable = mysqlTable('derbynames', {
+  directoryId: varchar({ length: 36 }).notNull().unique().default(sql`(UUID())`),
   derbyname: varchar({ length: 255 }).notNull(),
   derbyType: varchar({ length: 20 }).notNull().default(DEFAULT_DERBY_TYPE),
   name: varchar({ length: 255 }).notNull(),
@@ -174,3 +178,84 @@ export const historyRelations = relations(historyTable, ({ one }) => ({
     references: [derbynamesTable.derbyname],
   }),
 }));
+
+export const accountsTable = mysqlTable('accounts', {
+  userId: int().primaryKey(),
+  preferredPosition: varchar({ length: 24 }),
+  sharePosition: boolean().notNull().default(false),
+  createdAt: timestamp().notNull().defaultNow(),
+});
+
+export const sessionsTable = mysqlTable('sessions', {
+  digest: varchar({ length: 64 }).primaryKey(),
+  userId: int().notNull(),
+  expiresAt: timestamp().notNull(),
+}, (table) => [index('sessions_user_idx').on(table.userId)]);
+
+export const emailLinksTable = mysqlTable('email_links', {
+  digest: varchar({ length: 64 }).primaryKey(),
+  email: varchar({ length: 255 }).notNull(),
+  purpose: varchar({ length: 24 }).notNull(),
+  subject: varchar({ length: 64 }),
+  createdAt: timestamp().notNull().defaultNow(),
+  expiresAt: timestamp().notNull(),
+}, (table) => [index('email_links_rate_idx').on(table.email, table.purpose, table.createdAt)]);
+
+export const adminAuditTable = mysqlTable('admin_audit', {
+  id: int().primaryKey().autoincrement(),
+  actorId: int().notNull(),
+  operation: varchar({ length: 100 }).notNull(),
+  affectedCount: int().notNull(),
+  createdAt: timestamp().notNull().defaultNow(),
+});
+
+export const contactsTable = mysqlTable('contacts', {
+  id: varchar({ length: 36 }).primaryKey(),
+  email: varchar({ length: 255 }).notNull(),
+  category: varchar({ length: 24 }).notNull(),
+  subject: varchar({ length: 200 }).notNull(),
+  message: text().notNull(),
+  status: varchar({ length: 24 }).notNull().default('new'),
+  verifiedAt: timestamp(),
+  createdAt: timestamp().notNull().defaultNow(),
+  updatedAt: timestamp().notNull().defaultNow().onUpdateNow(),
+}, (table) => [index('contact_email_idx').on(table.email, table.createdAt)]);
+
+export const contactRepliesTable = mysqlTable('contact_replies', {
+  id: varchar({ length: 36 }).primaryKey(),
+  contactId: varchar({ length: 36 }).notNull(),
+  actorId: int().notNull(),
+  message: text().notNull(),
+  status: varchar({ length: 24 }).notNull(),
+  createdAt: timestamp().notNull().defaultNow(),
+}, (table) => [index('replies_contact_idx').on(table.contactId)]);
+
+export const privacyExportsTable = mysqlTable('privacy_exports', {
+  digest: varchar({ length: 64 }).primaryKey(),
+  contactId: varchar({ length: 36 }).notNull(),
+  archive: mediumtext().notNull(),
+  expiresAt: timestamp().notNull(),
+}, (table) => [index('export_contact_idx').on(table.contactId)]);
+
+// The restore process deliberately preserves this table across restores.
+export const privacyErasuresTable = mysqlTable('privacy_erasures', {
+  subjectDigest: varchar({ length: 64 }).primaryKey(),
+  erasedAt: timestamp({ fsp: 3 }).notNull(),
+});
+
+export const lineupTable = mysqlTable('lineups', {
+  userId: int().primaryKey(),
+  revision: int().notNull(),
+  mutationId: varchar({ length: 36 }).notNull(),
+  state: json().notNull(),
+  updatedAt: timestamp().notNull().defaultNow().onUpdateNow(),
+});
+
+export const lineupResultsTable = mysqlTable('lineup_results', {
+  userId: int().notNull(),
+  id: varchar({ length: 36 }).notNull(),
+  finishedAt: timestamp().notNull(),
+  rotations: int().notNull(),
+  penalties: int().notNull(),
+  details: json(),
+}, (table) => [primaryKey({ columns: [table.userId, table.id] })]);

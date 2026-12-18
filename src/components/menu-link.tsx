@@ -49,10 +49,11 @@ function IntLink(props: Link) {
 
 export function MenuLink(props: MenuLinkProps) {
   const location = useLocation();
-  const regex = new RegExp(props.link);
+  const pathname = () => location.pathname + (props.link.includes("?") ? location.search : "");
+  const regex = new RegExp("^" + props.link.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:/|$)");
 
   if (props.external)
-    return <ExtLink {...props} pathname={location.pathname} regex={regex} />;
+    return <ExtLink {...props} pathname={pathname()} regex={regex} />;
 
-  return <IntLink {...props} pathname={location.pathname} regex={regex} />;
+  return <IntLink {...props} pathname={pathname()} regex={regex} />;
 }

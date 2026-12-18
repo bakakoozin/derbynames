@@ -1,4 +1,9 @@
-import { createSignal, onMount } from 'solid-js'
+import { createSignal, onMount, Show } from 'solid-js'
+import { useNavigate } from '@solidjs/router'
+import { endSession, refreshSession, session } from '~/features/account/session'
+import { messageOf } from '~/features/client'
+import { contactBoxes } from "~/features/contact/model"
+import { useConfirmation } from "~/ui/confirmation"
 import { MenuLink } from '~/components/menu-link'
 
 export function Menu() {
@@ -6,7 +11,13 @@ export function Menu() {
   const [isOpen, setIsOpen] = createSignal(false)
   const [flags, setFlags] = createSignal<{ premiumBadges?: boolean }>({})
 
+  const [logoutBusy, setLogoutBusy] = createSignal(false)
+  const [notice, setNotice] = createSignal('')
+  const navigate = useNavigate()
+  const confirm = useConfirmation()
+
   onMount(async () => {
+    void refreshSession().catch(() => {})
     try {
       const res = await fetch('/api/feature-flags')
       const j = await res.json().catch(() => ({}))
@@ -18,6 +29,22 @@ export function Menu() {
 
   const handleToggle = () => setIsOpen(!isOpen())
   const handleClose = () => setIsOpen(false)
+
+  async function logout() {
+    setLogoutBusy(true)
+    setNotice('')
+    try {
+      if (await endSession(() => confirm({
+        title: "Se déconnecter ?",
+        message: "Un match est en cours ou des données Lineup restent à synchroniser. La copie locale sera supprimée.",
+        action: "Se déconnecter",
+      }))) {
+        handleClose()
+        navigate('/')
+      }
+    } catch (error) { setNotice(messageOf(error)) }
+    finally { setLogoutBusy(false) }
+  }
 
   return (
     <>
@@ -47,7 +74,7 @@ export function Menu() {
         class="
           z-30 md:z-10
           flex flex-col gap-2 px-2 pb-2 pr-4 md:pr-2 pt-14 md:pt-2
-          fixed md:relative top-0 bottom-0 left-0 bg-dn-100
+          fixed md:relative top-0 bottom-0 left-0 bg-dn-100 overflow-y-auto
           transition-all data-[open=false]:-left-full
           md:data-[open=false]:left-0
         ">
@@ -68,9 +95,24 @@ export function Menu() {
         }] : [])].map((link) => <MenuLink {...link} onClick={handleClose} />)}
 
         <div class='border-b border-dn-500 my-2' />
+        <div role="group" aria-label="Actions du compte" class="grid gap-2">
+          <MenuLink link="/compte" text="MON COMPTE" onClick={handleClose} />
+          <Show when={session()}>
+            <MenuLink link="/lineup" text="LINEUP" onClick={handleClose} />
+            <Show when={session()?.admin}>
+              <div role="group" aria-labelledby="admin-navigation" class="grid gap-2">
+                <span id="admin-navigation" class="text-sm font-bold">Administration</span>
+                <MenuLink link="/admin/sauvegardes" text="Sauvegardes" onClick={handleClose} />
+                {Object.values(contactBoxes).map(({ href, label }) => <MenuLink link={href} text={label} onClick={handleClose} />)}
+              </div>
+            </Show>
+            <button type="button" class="btn" onClick={logout} disabled={logoutBusy()}>Se déconnecter</button>
+            <p role="status" class="empty:hidden">{notice()}</p>
+          </Show>
+        </div>
+        <div class='border-b border-dn-500 my-2' />
         {[{
-          link: 'https://linktr.ee/bakadev',
-          external: true,
+          link: '/contact',
           text: 'Contact'
         }, {
           link: '/legal',

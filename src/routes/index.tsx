@@ -1,33 +1,16 @@
-import { For, Show, createSignal, createEffect } from "solid-js";
-import { Search, searchValue } from "~/components/search";
+import { For, Show, createSignal, createEffect, onCleanup } from "solid-js";
+import { A, useSearchParams } from "@solidjs/router";
+import { session } from "~/features/account/session";
+import { DirectoryActions, editHref } from "~/features/admin/Directory";
+import { DerbynameRow, type DerbynameRowEntry } from "~/features/derbynames/Row";
+import { Search } from "~/components/search";
 import { Loader } from "~/ui/loader";
 
-type Derbyname = {
-  derbyname: string;
-  derbyType: string;
-  numRoster: string | null;
+type Derbyname = DerbynameRowEntry & {
+  directoryId: string;
   clubId: string | null;
-  clubName: string | null;
-  parentClubId: string | null;
-  parentClubName: string | null;
   department: string | null;
 };
-
-function RefereeJerseyIcon(props: { uid: string }) {
-  const cid = `jc-${props.uid}`;
-  const shirtPath = "M12 2.5C11 3.5 9.5 4.2 8.5 4.6L3 6.5L4.5 10.5L7 9.5L7 21L17 21L17 9.5L19.5 10.5L21 6.5L15.5 4.6C14.5 4.2 13 3.5 12 2.5Z";
-  return (
-    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="mx-auto size-6" aria-label="Arbitre">
-      <defs>
-        <clipPath id={cid}><path d={shirtPath} /></clipPath>
-      </defs>
-      <rect x="0" y="0" width="24" height="24" fill="currentColor" clip-path={`url(#${cid})`} opacity="0.25" />
-      <rect x="7" y="0" width="3" height="24" fill="currentColor" clip-path={`url(#${cid})`} />
-      <rect x="14" y="0" width="3" height="24" fill="currentColor" clip-path={`url(#${cid})`} />
-      <path d={shirtPath} stroke="currentColor" stroke-width="1" stroke-linejoin="round" />
-    </svg>
-  );
-}
 
 type ClubOpt = { id: string; name: string; parentClubId?: string | null; department?: string | null };
 
@@ -35,8 +18,19 @@ export default function Home() {
   const [derbyNames, setDerbyNames] = createSignal<Derbyname[]>([]);
   const [loading, setLoading] = createSignal(true);
   const [clubs, setClubs] = createSignal<ClubOpt[]>([]);
-  const [filterClubId, setFilterClubId] = createSignal<string>("all");
-  const [filterDept, setFilterDept] = createSignal<string>("all");
+  const [params, setParams] = useSearchParams();
+  const [refresh, setRefresh] = createSignal(0);
+  const [nextPending, setNextPending] = createSignal(false);
+  const [error, setError] = createSignal("");
+  const filterClubId = () => String(params.club || "all");
+  const filterDept = () => String(params.dept || "all");
+  const searchValue = () => String(params.q || "");
+  const isAdmin = () => session()?.admin === true;
+  const pending = () => isAdmin() && params.statut === "attente";
+  const page = () => Math.max(0, Number(params.page) || 0);
+  function changeFilters(values: Record<string, string | undefined>) {
+    setParams({ ...values, page: undefined }, { replace: true, scroll: false });
+  }
 
   createEffect(() => {
     fetch("/api/clubs")
@@ -51,34 +45,38 @@ export default function Home() {
   });
 
   createEffect(() => {
+    refresh();
     setLoading(true);
-    const params = new URLSearchParams();
+    setError("");
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    const query = new URLSearchParams();
     const cid = filterClubId();
     const dept = filterDept();
-    // si club parent sélectionné (il a des enfants), on ne filtre pas côté API
-    // pour pouvoir inclure les collectifs ensuite en client-side
     const hasChildren = clubs().some((c) => c.parentClubId === cid);
-    if (cid && cid !== "all" && !hasChildren) params.set("clubId", cid);
-    if (dept && dept !== "all") params.set("department", dept);
-    const qs = params.toString();
-
-    fetch(`/api/derbynames${qs ? `?${qs}` : ""}`)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((names) => {
-        if (Array.isArray(names)) {
-          setDerbyNames(names);
-        } else {
-          console.error("Unexpected derbynames response format:", names);
-          setDerbyNames([]);
-        }
+    const isPending = pending();
+    if (isPending) {
+      query.set("status", "pending");
+      query.set("q", searchValue());
+      query.set("page", String(page()));
+    } else {
+      if (cid !== "all" && !hasChildren) query.set("clubId", cid);
+      if (dept !== "all") query.set("department", dept);
+    }
+    const endpoint = isPending ? "/api/admin/directory" : "/api/derbynames";
+    fetch(endpoint + "?" + query, { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Impossible de charger les fiches.");
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        setNextPending(isPending && data.next === true);
+        setDerbyNames(isPending ? data.rows : data);
         setLoading(false);
       })
-      .catch((error) => {
-        console.error("Error loading derbynames:", error);
+      .catch(() => {
+        if (controller.signal.aborted) return;
         setDerbyNames([]);
+        setError("Impossible de charger les fiches.");
         setLoading(false);
       });
   });
@@ -98,6 +96,7 @@ export default function Home() {
 
   const filteredNames = (): Derbyname[] => {
     let names = derbyNames();
+    if (pending()) return names;
     if (!names || names.length === 0) return [];
 
     // filtre club hiérarchique côté client (parent + ses collectifs)
@@ -152,7 +151,8 @@ export default function Home() {
             <select
               class="input cursor-pointer text-sm min-w-[10rem]"
               value={filterClubId()}
-              onChange={(e) => setFilterClubId(e.currentTarget.value)}
+              onChange={(e) => changeFilters({ club: e.currentTarget.value })}
+              disabled={pending()}
             >
               <option value="all">Tous</option>
               <For each={orderedClubsForFilter()}>
@@ -173,7 +173,8 @@ export default function Home() {
             <select
               class="input cursor-pointer text-sm min-w-[8rem]"
               value={filterDept()}
-              onChange={(e) => setFilterDept(e.currentTarget.value)}
+              onChange={(e) => changeFilters({ dept: e.currentTarget.value })}
+              disabled={pending()}
             >
               <option value="all">Tous</option>
               <For each={departments()}>
@@ -185,60 +186,49 @@ export default function Home() {
               </For>
             </select>
           </label>
-          <Search />
+          <Show when={isAdmin()}>
+            <label class="grid gap-1 text-xs">Statut
+              <select class="input" value={pending() ? "attente" : "confirme"} onChange={(event) => changeFilters({ statut: event.currentTarget.value })}>
+                <option value="confirme">Confirmées</option><option value="attente">En attente</option>
+              </select>
+            </label>
+          </Show>
+          <Search value={searchValue()} onChange={(q) => changeFilters({ q })} />
         </div>
       </div>
-      <div class="h-full relative">
-        <div class="absolute inset-0 overflow-y-auto p-2 flex flex-col">
-          {loading() && (
-            <div class="flex h-full items-center justify-center">
-              <Loader />
-            </div>
-          )}
-          {!loading() && (
-            <div class="flex flex-col gap-2">
-              <For each={filteredNames()}>
-                {(dName: Derbyname, i) => (
-                  <div class="p-2 odd:bg-[rgba(0,0,0,0.05)] flex gap-3 items-center">
-
-                    <div class="bg-dn-500 text-dn-100 p-3 w-24 text-center flex items-center justify-center">
-                      <Show
-                        when={dName.derbyType === "referee"}
-                        fallback={<span>{dName.numRoster}</span>}
-                      >
-                        <RefereeJerseyIcon uid={`${i()}`} />
-                      </Show>
-                    </div>
-                    <div class="flex w-full justify-between items-center gap-1">
-                      <div class="font-display text-dn-600 min-w-0 truncate text-left">
-                        {dName.derbyname}
-                      </div>
-                      {dName.clubName && (
-                        <div class="text-sm text-dn-500 italic text-right">
-                          {dName.parentClubName ? (
-                            <>
-                              {dName.parentClubName} <span class="text-xs">›</span> {dName.clubName}
-                            </>
-                          ) : (
-                            dName.clubName
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                  </div>
-                )}
-              </For>
-              {filteredNames().length === 0 && !loading() && (
-                <div class="flex justify-center h-full items-center">
-                  <div class="bg-dn-500 text-dn-100 p-3 text-lg">
-                    Aucun derby name ne correspond à votre recherche
-                  </div>
+      <div class="h-full">
+        <DirectoryActions kind="entries" clubs={orderedClubsForFilter()} paginated={pending() && (page() > 0 || nextPending())}
+          ids={loading() ? [] : filteredNames().map((entry) => entry.directoryId)} refresh={() => setRefresh((value) => value + 1)}>
+          {({ selected, toggle, from }) => <Show when={!loading()} fallback={
+            <div class="flex h-full items-center justify-center"><Loader /></div>
+          }><div class="flex flex-col gap-2">
+            <p role="status" class="empty:hidden">{error()}</p>
+            <ul class="flex flex-col gap-2">
+              <For each={filteredNames()}>{(entry) => <DerbynameRow entry={entry}
+                selection={<Show when={isAdmin() && entry.directoryId}>
+                  <input type="checkbox" aria-label={"Sélectionner " + entry.derbyname} checked={selected().includes(entry.directoryId)}
+                    onChange={() => toggle(entry.directoryId)} />
+                </Show>}
+                action={<Show when={isAdmin() && entry.directoryId}>
+                  <A class="btn shrink-0" aria-label={"Modifier " + entry.derbyname} href={editHref("entries", entry.directoryId, from())}>Modifier</A>
+                </Show>}
+              />}</For>
+            </ul>
+            <Show when={pending()}>
+              <div class="flex gap-2">
+                <button class="btn" disabled={!page()} onClick={() => setParams({ page: page() - 1 })}>Précédent</button>
+                <button class="btn" disabled={!nextPending()} onClick={() => setParams({ page: page() + 1 })}>Suivant</button>
+              </div>
+            </Show>
+            {filteredNames().length === 0 && !loading() && (
+              <div class="flex justify-center h-full items-center">
+                <div class="bg-dn-500 text-dn-100 p-3 text-lg">
+                  Aucun derby name ne correspond à votre recherche
                 </div>
-              )}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+          </div></Show>}
+        </DirectoryActions>
       </div>
     </div>
   );

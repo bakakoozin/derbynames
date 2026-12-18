@@ -83,7 +83,7 @@ export function AddDerbyNameForm({ onClose }: AddDerbyNameFormProps) {
       <label class="flex cursor-pointer items-start gap-2 text-sm leading-snug text-dn-600">
         <input
           type="checkbox"
-          class="mt-0.5 size-4 shrink-0 cursor-pointer accent-dn-500"
+          class="mt-0.5"
           checked={clubOnly()}
           onChange={(e) => {
             const v = e.currentTarget.checked;

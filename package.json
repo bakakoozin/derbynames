@@ -6,8 +6,8 @@
     "dev": "vinxi dev",
     "build": "vinxi build",
     "start": "vinxi start",
-    "test": "node --experimental-test-module-mocks --test --import tsx",
-    "test:unit": "node --experimental-test-module-mocks --test --import tsx",
+    "test": "node scripts/test-unit.mjs",
+    "test:unit": "node scripts/test-unit.mjs",
     "test:e2e": "playwright test",
     "test:ci": "pnpm run typecheck && pnpm run test:unit && pnpm run build && pnpm run test:e2e",
     "typecheck": "tsc --noEmit --pretty false -p tsconfig.quality.json",
@@ -21,7 +21,8 @@
     "release:db-cutover": "tsx scripts/release-db-cutover.ts",
     "db:studio": "drizzle-kit studio",
     "clubs:import": "node scripts/import-clubs-ben-to.mjs",
-    "db:seed-clubs": "tsx scripts/seed-clubs-from-json.ts"
+    "db:seed-clubs": "tsx scripts/seed-clubs-from-json.ts",
+    "test:integration": "node --import tsx --test tests/integration/local.test.ts"
   },
   "dependencies": {
     "@solidjs/meta": "^0.29.4",
@@ -47,6 +48,6 @@
     "vite": "^7.3.7"
   },
   "engines": {
-    "node": ">=22.23.4 <23"
+    "node": "^22.23.4 || ^26.15.1"
   }
 }

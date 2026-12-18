@@ -11,6 +11,9 @@ permissions:
 jobs:
   build-and-unit:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22.23.4, 26.15.1]
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -21,7 +24,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22.23.4
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -31,6 +34,19 @@ jobs:
         run: pnpm run test:unit
       - name: Build
         run: pnpm run build
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Start the disposable development stack
+        run: docker compose up -d --build --wait --wait-timeout 240
+      - name: Run MySQL and Mailpit scenarios
+        run: docker compose exec -T -e INTEGRATION_MAIL_URL=http://mail:8025 app pnpm run test:integration
+      - name: Service logs
+        if: failure()
+        run: docker compose logs --tail=80
 
   e2e-and-accessibility:
     runs-on: ubuntu-latest

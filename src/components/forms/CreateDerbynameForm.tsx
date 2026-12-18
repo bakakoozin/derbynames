@@ -1,6 +1,7 @@
 import { Show, createSignal } from "solid-js";
 import { ClubSelector, type ClubSelection } from "~/components/clubs-selector";
 import { Fieldset } from "~/ui/fieldset";
+import { DerbynameEmailField } from "./DerbynameEmailField";
 import { toast } from "~/ui/Toast";
 
 type Props = {
@@ -55,9 +56,7 @@ export function CreateDerbynameForm(props: Props) {
 
   return (
     <form onSubmit={handleSubmit} class="flex w-full flex-col gap-3 p-2">
-      <Fieldset label="Email" name="email">
-        <input class="input" type="email" name="email" required />
-      </Fieldset>
+      <DerbynameEmailField />
 
       <Fieldset label="Derby name" name="name">
         <input

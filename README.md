@@ -25,19 +25,25 @@ Application web pour **référencer et gérer des derby names** du roller derby 
 
 ---
 
-## Prérequis
-
-- **Node.js** ≥ 22  
-- **pnpm** (recommandé) ou npm/yarn  
-- Instance **MySQL** accessible (URL de connexion type `mysql://…`)
-
----
-
-## Installation
+## Développement
 
 ```bash
-pnpm install
+make dev
 ```
+
+Ouvrir http://localhost:3000 et consulter les e-mails de développement dans Mailpit à http://localhost:8025. Le compte `admin@derbynames.test` ouvre l’administration après confirmation de son lien. Compose utilise Node 26.15.1, pnpm 11.18.0 et une base MySQL 8.4 locale. Au démarrage, le conteneur applique le schéma Drizzle à la base de développement. `make dev` attend que le serveur soit prêt et le laisse tourner en arrière-plan.
+
+- `make dev-migrate` applique les changements de schéma à la base locale pendant que le serveur tourne.
+- `make dev-logs` suit les journaux des services.
+- `make stop` arrête les conteneurs de développement et les conserve pour le prochain `make dev`.
+- `make dev-down` arrête les services en conservant les volumes MySQL et de sauvegarde.
+
+```bash
+docker compose exec app pnpm run typecheck
+docker compose exec app pnpm run test:unit
+```
+
+Sans Compose, installer les dépendances avec `pnpm install --frozen-lockfile`, fournir une base MySQL locale et copier la configuration voulue depuis `.env.exemple`.
 
 ### Variables d’environnement
 
@@ -49,6 +55,10 @@ pnpm install
 | `FRONTEND_URL` | URL publique du site (liens dans les e-mails) |
 | `EMAIL_API_URL` / `EMAIL_API_KEY` / `EMAIL_FROM` | Envoi des e-mails de confirmation (optionnel en dev) |
 | `FEATURE_PREMIUM_*` | Flags fonctionnalités premium (`0` / `1`) |
+| `ADMIN_EMAILS` | Adresses admin séparées par des virgules |
+| `DISCORD_CONTACT_WEBHOOK` | Webhook Discord facultatif. Envoie le motif et un lien vers la demande protégée |
+| `PRIVACY_KEY` | Secret stable d’au moins 32 caractères pour les opérations RGPD et les prévisualisations de restauration |
+| `BACKUP_DIR` | Répertoire privé et persistant pour la sauvegarde préalable à une restauration |
 
 Ne commitez **jamais** de secrets ; utilisez uniquement la configuration déployée ou un fichier `.env` local ignoré par Git.
 
@@ -77,7 +87,7 @@ Ne commitez **jamais** de secrets ; utilisez uniquement la configuration déploy
 ## Base de données
 
 - Schéma : `src/db/schema.ts`  
-- Migrations / état : suivre les conventions du dépôt (`db:migrate`, `db:push` selon le flux retenu).
+- Sur une base existante, suivre le [runbook de livraison](docs/release-runbook.md) avant de démarrer la nouvelle version.
 
 ---
 
@@ -105,11 +115,19 @@ pnpm run audit:lighthouse
 pnpm run audit:deps
 ```
 
-Les tests Playwright interceptent `/api/clubs` et `/api/derbynames` : ils vérifient la page publique sans accéder à une base MySQL ni à des données réelles. Les critères observables sont décrits dans `specs/features/quality-harness.feature`.
+Les tests Playwright interceptent `/api/clubs` et `/api/derbynames` : ils vérifient la page publique sans accéder à une base MySQL ni à des données réelles. Les critères qualité sont décrits dans `specs/features/quality-harness.feature`. Les fonctionnalités nouvelles ou déplacées ont leurs composants, leur logique, leurs scénarios Gherkin et leurs tests sous `src/features/`. Les fichiers SolidStart dans `src/routes/` adaptent ces fonctionnalités aux routes.
 
 La CI sépare les contrôles applicatifs, le navigateur/accessibilité, Lighthouse et la sécurité. Les rapports Playwright et Lighthouse sont publiés comme artefacts. L’audit de dépendances reste informatif tant que les vulnérabilités initiales, suivies dans le ticket associé au harnais, ne sont pas corrigées.
 
 ---
+
+Les parcours avec MySQL et Mailpit se vérifient avec `pnpm run test:integration` depuis l’hôte pendant qu’un Compose **de test jetable** répond sur les ports 3000 et 8025. Le test restaure une archive qu’il crée et révoque les sessions de cette base. La CI le lance sur un Compose jetable. `PLAYWRIGHT_BASE_URL` permet de réutiliser un serveur déjà lancé pour Playwright.
+
+## Administration et Lineup
+
+- **Mon compte** permet de modifier les fiches confirmées et les préférences Lineup. Dans le menu, les administrateurs accèdent aux sauvegardes, à la boîte de réception, aux demandes de modification et aux demandes RGPD. Les actions de gestion de l’annuaire figurent sur les listes publiques.
+- Une archive admin contient les données métier de la base. Les fichiers versionnés dans `public/` font partie de l’application. Les secrets, sessions et liens actifs ne sont pas exportés et les liens en attente doivent être redemandés après une restauration.
+- Dans **Lineup**, créer un match, choisir l’effectif parmi les joueurs mémorisés, composer les lignes et ouvrir l’aperçu ou la simulation. Avant de couper le réseau, choisir les clubs à précharger dans **Mode hors ligne et fichiers**, cliquer sur **Préparer hors ligne** et attendre **Prêt hors ligne**. Démarrer puis terminer chaque jam pour enregistrer les postes joués. À la fin du match, le bilan alimente les statistiques privées du compte dès qu’une connexion est disponible. Les anciens exports JSON du projet [Lineup](https://github.com/kazerlelutin/lineup) sont importables.
 
 ## Déploiement
 

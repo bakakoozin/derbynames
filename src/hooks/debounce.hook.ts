@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Accessor } from "solid-js"
+import { createEffect, createSignal, onCleanup, Accessor } from "solid-js"
 
 export function useDebounce<T>(value: T | Accessor<T>, delay: number = 500) {
   // Si c'est un accessor, on l'utilise directement, sinon on crée une fonction qui retourne la valeur
@@ -13,9 +13,7 @@ export function useDebounce<T>(value: T | Accessor<T>, delay: number = 500) {
     const currentValue = getValue();
     const timer = setTimeout(() => setDebouncedValue(() => currentValue), delay)
 
-    return () => {
-      clearTimeout(timer)
-    }
+    onCleanup(() => clearTimeout(timer))
   })
 
   return debouncedValue

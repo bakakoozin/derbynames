@@ -28,6 +28,7 @@ const makeResult = (rows: unknown[]): any => {
 
 const buildFakeDb = (): any => {
   const fake: any = {
+    transaction: (callback: (db: unknown) => unknown) => callback(fake),
     select: () => fake,
     from: () => {
       const t: any = {
@@ -98,7 +99,7 @@ const installMocks = () => {
 test.afterEach(restoreAll);
 
 const importApi = async () => {
-  const m = await import(`./[token].ts?cb=${Math.random()}`);
+  const m = await import(`./confirm.ts?cb=${Math.random()}`);
   return m;
 };
 

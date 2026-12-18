@@ -46,3 +46,29 @@ Ce script:
 ## Rollback
 - Rollback code possible si le cutover DB n'est pas applique.
 - Apres cutover DB, rollback code vers une version ancienne non compatible est interdit.
+
+
+## Comptes, administration et Lineup
+
+Sur une base existante, tester l’évolution avec une copie avant la livraison.
+La migration additive `drizzle/0006_accounts_admin_contact_lineup.sql` doit être
+appliquée une fois avant le démarrage de la nouvelle version, suivie de `drizzle/0007_lineup_match_results.sql` et de
+`drizzle/0008_lineup_match_details.sql`. La première migration attribue
+un identifiant stable à chaque fiche, y compris les derby names homonymes.
+Le Compose de développement initialise une base neuve directement depuis le
+schéma Drizzle. Le journal historique Drizzle n’est pas utilisé pour initialiser
+cette base.
+
+Configurer `FRONTEND_URL` avec l’origine HTTPS, `ADMIN_EMAILS`, les variables
+Brevo existantes, `PRIVACY_KEY` et un `BACKUP_DIR` privé sur un volume
+persistant. Conserver cette clé lors des mises à jour pour pouvoir vérifier les
+effacements antérieurs à une restauration. Configurer éventuellement
+`DISCORD_CONTACT_WEBHOOK`. Garder les tâches opérateur qui écrivent dans MySQL
+(arrêt de service, import de clubs, scripts de migration) en dehors de la
+fenêtre de restauration admin.
+
+Après livraison, vérifier une inscription publique, un lien de connexion,
+la protection de l’administration et une composition hors ligne. Faire un
+essai d’export et de restauration sur une base de préproduction avant la
+première restauration réelle. Vérifier les échecs Brevo et Discord dans les
+journaux d’application sans journaliser les clés, les liens ni le contenu.

@@ -1,0 +1,587 @@
+import { sendMail, siteUrl } from "../mail/server";
+import { randomBytes } from "node:crypto";
+import { getDb } from "~/db";
+import {
+  actionsTable,
+  clubsTable,
+  derbynamesTable,
+  historyTable,
+} from "~/db/schema";
+import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import type { APIEvent } from "@solidjs/start/server";
+import { invalidDerbyText, proposedClub, validDerbyName, validRoster } from "./fields";
+import { DERBY_TYPES, isDerbyType, type DerbyType } from "~/utils/constants";
+import { ensureUserIdByEmail } from "~/utils/users";
+
+function parseDerbyType(value: unknown): DerbyType | null {
+  if (isDerbyType(value)) return value;
+  return null;
+}
+
+export async function GET(event: APIEvent) {
+  try {
+    const db = getDb();
+    const url = new URL(event.request.url);
+    const clubIds = url.searchParams.getAll("clubId").map((id) => id.trim()).filter((id) => id && id !== "all");
+    const departmentFilter = url.searchParams.get("department")?.trim();
+    const derbyTypeFilterRaw = url.searchParams.get("type")?.trim();
+    const derbyTypeFilter = derbyTypeFilterRaw ? parseDerbyType(derbyTypeFilterRaw) : null;
+
+    if (derbyTypeFilterRaw && !derbyTypeFilter) {
+      return new Response(JSON.stringify({ error: "type invalide" }), {
+        status: 400,
+        headers: {
+          "Content-Type": "application/json",
+        },
+      });
+    }
+
+    const conditions: SQL[] = [eq(derbynamesTable.emailConfirmed, true)];
+
+    if (clubIds.length) conditions.push(inArray(derbynamesTable.clubId, clubIds));
+    if (departmentFilter && departmentFilter !== "" && departmentFilter !== "all") {
+      conditions.push(eq(clubsTable.department, departmentFilter));
+    }
+    if (derbyTypeFilter) {
+      conditions.push(eq(derbynamesTable.derbyType, derbyTypeFilter));
+    }
+
+    // Récupérer les derbynames avec leurs clubs
+    const rows = await db
+      .select({
+        directoryId: derbynamesTable.directoryId,
+        derbyname: derbynamesTable.derbyname,
+        derbyType: derbynamesTable.derbyType,
+        numRoster: derbynamesTable.numRoster,
+        clubId: derbynamesTable.clubId,
+        clubName: clubsTable.name,
+        parentClubId: clubsTable.parentClubId,
+        department: clubsTable.department,
+      })
+      .from(derbynamesTable)
+      .leftJoin(clubsTable, eq(derbynamesTable.clubId, clubsTable.id))
+      .where(and(...conditions))
+      .orderBy(asc(derbynamesTable.derbyname));
+
+    // Récupérer les noms des clubs parents
+    const parentIds = new Set(
+      rows.map((r) => r.parentClubId?.trim()).filter((id) => id)
+    );
+    let parentNameMap: Record<string, string> = {};
+    if (parentIds.size > 0) {
+      const parentIds_ = Array.from(parentIds);
+      const parents = await db
+        .select({ id: clubsTable.id, name: clubsTable.name })
+        .from(clubsTable)
+        .where(sql`${clubsTable.id} IN (${sql.join(parentIds_, sql`, `)})`);
+      parentNameMap = Object.fromEntries(parents.map((p) => [p.id, p.name]));
+    }
+
+    const result = rows.map((row) => ({
+      directoryId: row.directoryId,
+      derbyname: row.derbyname,
+      derbyType: row.derbyType,
+      numRoster: row.numRoster,
+      clubId: row.clubId || null,
+      clubName: row.clubName || null,
+      parentClubId: row.parentClubId?.trim() || null,
+      parentClubName: row.parentClubId
+        ? parentNameMap[row.parentClubId.trim()] || null
+        : null,
+      department: row.department || null,
+    }));
+
+    return new Response(JSON.stringify(result), {
+      headers: {
+        "Content-Type": "application/json",
+      },
+    });
+  } catch (error) {
+    console.error("Error fetching derbynames:", error);
+    return new Response(JSON.stringify({ error: "Failed to fetch derbynames" }), {
+      status: 500,
+      headers: {
+        "Content-Type": "application/json",
+      },
+    });
+  }
+}
+
+export async function POST(event: APIEvent) {
+  try {
+    const body = await event.request.json();
+    return await submitDerbynameAction(body);
+  } catch (error: any) {
+    console.error("Error creating derbyname:", error);
+    return new Response(JSON.stringify({ error: error.message || "Erreur serveur" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+}
+
+export async function submitDerbynameAction(body: any): Promise<Response> {
+  try {
+    const {
+      name: _name,
+      numRoster: _numRoster,
+      email: _email,
+      club: _club,
+      newClub: _newClub,
+      clubOnly: _clubOnly,
+      type: _type,
+    } = body;
+
+    const clubOnly = _clubOnly === true;
+
+    const isEmailValid =
+      typeof _email === "string" &&
+      _email.length > 0 &&
+      /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,15}$/.test(_email);
+
+    if (invalidDerbyText.test(_email)) {
+      return new Response(JSON.stringify({ error: "données invalides" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    const name = typeof _name === "string" ? _name.trim() : "";
+    const email = String(_email ?? "")
+      .trim()
+      .toLowerCase();
+    let numRoster = typeof _numRoster === "string" ? _numRoster.trim() : "";
+    const derbyType = parseDerbyType(_type) ?? DERBY_TYPES[0];
+
+    if (_type != null && !parseDerbyType(_type)) {
+      return new Response(JSON.stringify({ error: "type invalide" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    const newClub = proposedClub(_newClub);
+    if (newClub && invalidDerbyText.test(JSON.stringify(newClub))) {
+      return new Response(JSON.stringify({ error: "données invalides (club)" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    const club =
+      _club?.id && !newClub ? { id: _club.id, name: _club.name || _club.id } : null;
+
+    if (!isEmailValid) {
+      return new Response(JSON.stringify({ error: "données invalides" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    const db = getDb();
+    const userId = await ensureUserIdByEmail(db, email);
+
+    /** Changement de club uniquement : même derby name, confirmation par e-mail. */
+    if (clubOnly) {
+      if (!club || club.id === "autre") {
+        if (!newClub || typeof newClub.name !== "string" || newClub.name.trim().length < 2) {
+          return new Response(
+            JSON.stringify({
+              error:
+                "indiquez un club dans la liste ou créez un club (nom d’au moins 2 caractères)",
+            }),
+            {
+              status: 400,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      const pendingClubJsonForChange = newClub
+        ? JSON.stringify({ clubChangeOnly: true, newClub })
+        : JSON.stringify({ clubChangeOnly: true, existingClubId: club!.id });
+
+      const emailTokenCo = randomBytes(32).toString("base64url");
+      const emailTokenExpiresAtCo = new Date(Date.now() + 20 * 60 * 1000);
+
+      await db
+        .delete(derbynamesTable)
+        .where(
+          and(
+            eq(derbynamesTable.email, email),
+            eq(derbynamesTable.derbyType, derbyType),
+            eq(derbynamesTable.emailConfirmed, false),
+          ),
+        );
+
+      const [confirmedOnly] = await db
+        .select()
+        .from(derbynamesTable)
+        .where(
+          and(
+            eq(derbynamesTable.email, email),
+            eq(derbynamesTable.derbyType, derbyType),
+            eq(derbynamesTable.emailConfirmed, true),
+          ),
+        )
+        .limit(1);
+
+      if (!confirmedOnly) {
+        return new Response(
+          JSON.stringify({
+            error: "aucun derby name confirmé pour cet e-mail — utilisez le formulaire complet",
+          }),
+          {
+            status: 400,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
+
+      await db
+        .update(derbynamesTable)
+        .set({
+          userId,
+        })
+        .where(
+          and(
+            eq(derbynamesTable.derbyname, confirmedOnly.derbyname),
+            eq(derbynamesTable.email, email),
+            eq(derbynamesTable.derbyType, derbyType),
+          ),
+        );
+
+      await db.insert(historyTable).values({
+        derbyname: confirmedOnly.derbyname,
+        action: "club_change_pending",
+        field: "clubId",
+        oldValue: confirmedOnly.clubId ?? "",
+        newValue: pendingClubJsonForChange.slice(0, 500),
+        changedBy: email,
+      });
+
+      await db
+        .update(actionsTable)
+        .set({
+          status: "cancelled",
+          completedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(actionsTable.userId, userId),
+            eq(actionsTable.actionType, "derbyname.confirm"),
+            eq(actionsTable.status, "pending"),
+          ),
+        );
+
+      await db.insert(actionsTable).values({
+        userId,
+        actionType: "derbyname.confirm",
+        status: "pending",
+        token: emailTokenCo,
+        expiresAt: emailTokenExpiresAtCo,
+        payload: JSON.stringify({
+          derbyname: confirmedOnly.derbyname,
+          derbyType,
+          pendingClubJson: pendingClubJsonForChange,
+          replacesDerbyname: null,
+          clubOnly: true,
+        }),
+      });
+
+      await sendConfirmationEmail(confirmedOnly.name, email, emailTokenCo);
+
+      return new Response(
+        JSON.stringify({
+          player: {
+            name: confirmedOnly.name,
+            numRoster: confirmedOnly.numRoster,
+            email,
+            type: derbyType,
+            clubOnly: true,
+            derbyname: confirmedOnly.derbyname,
+          },
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    if (!validDerbyName(_name) || !validRoster(_numRoster)) {
+      return new Response(JSON.stringify({ error: "données invalides" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    const pendingClubJson = newClub ? JSON.stringify(newClub) : null;
+    let clubId =
+      club && club.id !== "autre" && !newClub ? club.id : null;
+
+    if (newClub) {
+      clubId = null;
+    }
+
+    const emailToken = randomBytes(32).toString("base64url");
+    const emailTokenExpiresAt = new Date(Date.now() + 20 * 60 * 1000);
+
+    const existingForEmail = await db
+      .select()
+      .from(derbynamesTable)
+      .where(and(eq(derbynamesTable.email, email), eq(derbynamesTable.derbyType, derbyType)));
+
+    const confirmedRow = existingForEmail.find((r) => r.emailConfirmed);
+
+    if (confirmedRow) {
+      if (!clubId && !newClub) {
+        clubId = confirmedRow.clubId;
+      }
+      if (!numRoster) {
+        numRoster = confirmedRow.numRoster ?? "";
+      }
+
+      await db
+        .delete(derbynamesTable)
+        .where(
+          and(
+            eq(derbynamesTable.email, email),
+            eq(derbynamesTable.derbyType, derbyType),
+            eq(derbynamesTable.emailConfirmed, false),
+          ),
+        );
+      if (confirmedRow.derbyname.toLowerCase() === name.toLowerCase()) {
+        await db
+          .update(derbynamesTable)
+          .set({
+            name,
+            numRoster,
+            userId,
+            clubId,
+          })
+          .where(
+            and(
+              eq(derbynamesTable.derbyname, confirmedRow.derbyname),
+              eq(derbynamesTable.email, email),
+              eq(derbynamesTable.derbyType, derbyType),
+            ),
+          );
+
+        await db
+          .update(actionsTable)
+          .set({
+            status: "cancelled",
+            completedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(actionsTable.userId, userId),
+              eq(actionsTable.actionType, "derbyname.confirm"),
+              eq(actionsTable.status, "pending"),
+            ),
+          );
+
+        await db.insert(actionsTable).values({
+          userId,
+          actionType: "derbyname.confirm",
+          status: "pending",
+          token: emailToken,
+          expiresAt: emailTokenExpiresAt,
+          payload: JSON.stringify({
+            derbyname: confirmedRow.derbyname,
+            derbyType,
+            pendingClubJson,
+            replacesDerbyname: null,
+            clubOnly: true,
+          }),
+        });
+
+        await sendConfirmationEmail(name, email, emailToken);
+
+        return new Response(
+          JSON.stringify({
+            player: {
+              name,
+              derbyType,
+              numRoster,
+              email,
+              club: club ? { id: club.id, name: club.name } : null,
+              newClub,
+              emailConfirmed: true,
+            },
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
+
+      await db.insert(derbynamesTable).values({
+        derbyname: name,
+        name,
+        derbyType,
+        numRoster,
+        email,
+        userId,
+        clubId,
+        emailConfirmed: false,
+      });
+
+      await db.insert(historyTable).values({
+        derbyname: name,
+        action: "replacement_pending",
+        field: "replacesDerbyname",
+        oldValue: confirmedRow.derbyname,
+        newValue: name,
+        changedBy: email,
+      });
+
+      await db
+        .update(actionsTable)
+        .set({
+          status: "cancelled",
+          completedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(actionsTable.userId, userId),
+            eq(actionsTable.actionType, "derbyname.confirm"),
+            eq(actionsTable.status, "pending"),
+          ),
+        );
+
+      await db.insert(actionsTable).values({
+        userId,
+        actionType: "derbyname.confirm",
+        status: "pending",
+        token: emailToken,
+        expiresAt: emailTokenExpiresAt,
+        payload: JSON.stringify({
+          derbyname: name,
+          derbyType,
+          pendingClubJson,
+          replacesDerbyname: confirmedRow.derbyname,
+        }),
+      });
+
+      await sendConfirmationEmail(name, email, emailToken);
+
+      return new Response(
+        JSON.stringify({
+          player: {
+            name,
+            derbyType,
+            numRoster,
+            email,
+            club: club ? { id: club.id, name: club.name } : null,
+            newClub,
+            emailConfirmed: false,
+            replacementOf: confirmedRow.derbyname,
+          },
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    await db
+      .delete(derbynamesTable)
+      .where(
+        and(
+          eq(derbynamesTable.email, email),
+          eq(derbynamesTable.derbyType, derbyType),
+          eq(derbynamesTable.emailConfirmed, false),
+        ),
+      );
+
+    await db.insert(derbynamesTable).values({
+      derbyname: name,
+      name,
+      derbyType,
+      numRoster,
+      email,
+      userId,
+      clubId,
+      emailConfirmed: false,
+    });
+
+    await db.insert(historyTable).values({
+      derbyname: name,
+      action: "created",
+      field: null,
+      oldValue: null,
+      newValue: JSON.stringify({ name, numRoster, email, clubId, pendingClub: !!newClub }),
+      changedBy: email,
+    });
+
+    await db
+      .update(actionsTable)
+      .set({
+        status: "cancelled",
+        completedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(actionsTable.userId, userId),
+          eq(actionsTable.actionType, "derbyname.confirm"),
+          eq(actionsTable.status, "pending"),
+        ),
+      );
+
+    await db.insert(actionsTable).values({
+      userId,
+      actionType: "derbyname.confirm",
+      status: "pending",
+      token: emailToken,
+      expiresAt: emailTokenExpiresAt,
+      payload: JSON.stringify({
+        derbyname: name,
+        derbyType,
+        pendingClubJson,
+        replacesDerbyname: null,
+        newEntry: true,
+      }),
+    });
+
+    await sendConfirmationEmail(name, email, emailToken);
+
+    return new Response(
+      JSON.stringify({
+        player: {
+          name,
+          numRoster,
+          email,
+          club: club ? { id: club.id, name: club.name } : null,
+          newClub,
+          type: derbyType,
+          emailConfirmed: false,
+        },
+      }),
+      {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+  } catch (error: any) {
+    console.error("Error creating derbyname:", error);
+    return new Response(JSON.stringify({ error: error.message || "Erreur serveur" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+}
+
+async function sendConfirmationEmail(name: string, email: string, emailToken: string) {
+  try {
+    await sendMail(email, "Confirmation de votre derby name",
+      "Bonjour " + name + ",\n\nValidez votre derby name en ouvrant ce lien :\n" +
+      siteUrl("/validate/" + encodeURIComponent(emailToken)));
+  } catch {
+    console.error("Envoi de la confirmation du derby name indisponible.");
+  }
+}
