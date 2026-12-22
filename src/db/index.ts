@@ -10,6 +10,7 @@ function getConnectionPool() {
   if (!connectionPool) {
     connectionPool = mysql.createPool({
       uri: process.env.DATABASE_URL,
+      serverPublicKey: process.env.DATABASE_SERVER_PUBLIC_KEY?.replace(/\\n/g, "\n"),
       waitForConnections: true,
       connectionLimit: 10,
       queueLimit: 0,
